@@ -2,6 +2,8 @@
 // Simula muitos requests na BIA para ver as conexoes do banco acabarem, com e sem RDS Proxy.
 // Rode so em banco de estudo: a carga derruba a aplicacao de proposito.
 const { existsSync } = require('fs');
+const os = require('os');
+const dns = require('dns');
 const { spawnSync } = require('child_process');
 
 const AJUDA = `
@@ -53,6 +55,13 @@ if (!env.DB_HOST) sair('Falta o DB_HOST. Copie este script para a raiz da BIA e 
 if (!env.DB_SECRET_NAME && !env.DB_PWD) sair('Falta o DB_SECRET_NAME (ou DB_USER e DB_PWD) no compose.yml');
 
 const { Client, Pool } = require('pg');
+// Descobre o IP do banco uma vez so: as tasks de verdade ficam em maquinas diferentes, e aqui uma so estouraria o limite do DNS
+const lookup = dns.lookup, ips = {};
+dns.lookup = (h, op, cb) => {
+  const chave = `${h} ${typeof op === 'function' ? '' : JSON.stringify(op)}`;
+  ips[chave] ??= new Promise((ok) => lookup(h, typeof op === 'function' ? {} : op, (...r) => ok(r)));
+  ips[chave].then((r) => (cb || op)(...r));
+};
 // Divide os requests entre as tasks; a sobra vai para as primeiras (50 em 20 tasks: 10 com 3 e 10 com 2)
 const porTask = Array.from({ length: tasks }, (_, i) => Math.floor(req / tasks) + (i < req % tasks ? 1 : 0));
 const conexoes = porTask.reduce((soma, n) => soma + Math.min(n, pool), 0);
@@ -60,6 +69,27 @@ const segundos = (ms) => `${(ms / 1000).toFixed(2).replace('.', ',')} s`;
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 const local = (h) => /^(127\.0\.0\.1|localhost|database)$/.test(h); // banco local nao tem TLS
 const tls = (h) => (local(h) ? false : { rejectUnauthorized: false });
+
+// CPU da aplicacao: a da maquina ou a do Node, a maior. O Node usa um nucleo so e trava antes de a maquina chegar a 100%.
+let cpus = os.cpus(), laco = performance.eventLoopUtilization();
+function cpuDaAplicacao() {
+  const antes = cpus, lacoAntes = laco;
+  cpus = os.cpus(); laco = performance.eventLoopUtilization();
+  const soma = (l, f) => l.reduce((s, c) => s + f(c.times), 0), tudo = (t) => t.user + t.nice + t.sys + t.idle + t.irq;
+  const livre = (soma(cpus, (t) => t.idle) - soma(antes, (t) => t.idle)) / Math.max(1, soma(cpus, tudo) - soma(antes, tudo));
+  return Math.round(Math.max(1 - livre, performance.eventLoopUtilization(laco, lacoAntes).utilization) * 100);
+}
+
+// Quem desistiu, pela mensagem de erro
+const motivo = (m, cpu) => {
+  if (/connection slots|too many clients/.test(m)) return 'o BANCO recusou: acabaram as conexões dele';
+  if (/waiting to acquire/.test(m)) return 'o PROXY desistiu: o request passou do prazo na fila (borrow timeout)';
+  if (/client connections to the proxy/.test(m)) return 'o PROXY recusou: passou do limite de conexões da aplicação com ele';
+  if (/requires TLS/.test(m)) return 'o PROXY recusou: a conexão veio sem criptografia';
+  if (/connection timeout|when trying to connect/.test(m)) return `a APLICAÇÃO desistiu: a conexão não abriu em 5 segundos${cpu >= 90 ? `, com a CPU dela em ${cpu}%` : ''}`;
+  if (/statement timeout/.test(m)) return 'a consulta passou de 15 segundos';
+  return null;
+};
 
 async function credenciais() {
   if (!env.DB_SECRET_NAME) return { user: env.DB_USER || 'postgres', password: env.DB_PWD };
@@ -89,7 +119,7 @@ async function main() {
   const [sql, valor] = linhas
     ? ['SELECT count(*) FROM (SELECT md5(g::text) x FROM generate_series(1, $1::int) g ORDER BY 1 OFFSET 0) s', linhas]
     : ['SELECT pg_sleep($1::float / 1000)', 200];
-  const total = { ok: 0, erros: 0, pico: 0, p95: 0, mensagens: new Set() };
+  const total = { ok: 0, erros: 0, pico: 0, p95: 0, cpu: 0, cpuNoErro: 0, mensagens: new Set() };
   let agora = { ok: 0, erros: 0, tempos: [] };
   const inicio = Date.now(), fim = inicio + seg * 1000;
 
@@ -117,8 +147,11 @@ async function main() {
   const requests = pools.flatMap((p, i) => Array.from({ length: porTask[i] }, () => request(p)));
 
   // 4. Uma linha por segundo na tela
+  cpuDaAplicacao();
   const relogio = setInterval(async () => {
-    const { ok, erros, tempos } = agora;
+    const { ok, erros, tempos } = agora, cpu = cpuDaAplicacao();
+    total.cpu = Math.max(total.cpu, cpu);
+    if (erros) total.cpuNoErro = Math.max(total.cpuNoErro, cpu);
     agora = { ok: 0, erros: 0, tempos: [] };
     const p95 = tempos.sort((a, b) => a - b)[Math.floor(tempos.length * 0.95)] || 0;
     const app = pools.reduce((s, p) => s + p.totalCount, 0), t = Math.round((Date.now() - inicio) / 1000);
@@ -131,18 +164,21 @@ async function main() {
     total.p95 = Math.max(total.p95, p95);
     const col = (v, n) => String(v).padStart(n);
     const onde = peloProxy ? `conexões no proxy: ${col(app, 3)} | no banco` : 'conexões usadas no banco';
-    console.log(`${col(t, 3)}s | ${onde}: ${col(noBanco ?? '-', 3)} de ${max} | req/s atendidos: ${col(ok, 4)} | req/s com erro: ${col(erros, 4)} | resposta: ${segundos(p95)}`);
+    console.log(`${col(t, 3)}s | ${onde}: ${col(noBanco ?? '-', 3)} de ${max} | req/s atendidos: ${col(ok, 4)} | req/s com erro: ${col(erros, 4)} | resposta: ${segundos(p95)} | CPU app: ${col(cpu, 3)}%`);
   }, 1000);
   await Promise.all([...requests, esperar(seg * 1000 + 500)]);
   clearInterval(relogio);
 
   const feitos = total.ok + total.erros;
   const erro = (total.erros / Math.max(1, feitos) * 100).toFixed(1).replace('.', ',');
+  const motivos = new Set([...total.mensagens].map((m) => motivo(m, total.cpuNoErro)).filter(Boolean));
+  const linhasDe = (nome, lista) => [...lista].map((t) => `\n  ${nome}${t}`).join('');
   console.log(`
 RESULTADO
   Requests com erro:        ${erro}% (${total.erros} de ${feitos} requests)
   Conexões usadas no banco: ${total.pico ? `${total.pico} de ${max}` : 'não medido'}
-  Tempo de resposta:        ${segundos(total.p95)} (os mais lentos)${[...total.mensagens].map((m) => `\n  Mensagem de erro:         ${m}`).join('')}
+  Tempo de resposta:        ${segundos(total.p95)} (os mais lentos)
+  CPU da aplicação:         ${total.cpu}% no pico${linhasDe('Mensagem de erro:         ', total.mensagens)}${linhasDe('Motivo:                   ', motivos)}
 `);
   process.exit(0);
 }

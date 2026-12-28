@@ -57,4 +57,6 @@ Cada linha mostra o que aconteceu naquele segundo.
 - **req/s com erro:** quantos falharam naquele segundo.
 - **Resposta:** tempo dos requests mais lentos.
 - **Conexões no proxy:** quantas a aplicação abriu. Só aparece quando o `DB_HOST` é o do proxy.
+- **CPU app:** da máquina onde o teste roda, que faz o papel de todas as tasks. Perto de 100%, o gargalo é a aplicação.
+- **Motivo:** quem desistiu ou recusou: o banco, o proxy ou a aplicação.
 - **Mensagem de erro:** pode vir do banco, do proxy ou da própria aplicação, que desiste de conectar depois de 5 segundos.

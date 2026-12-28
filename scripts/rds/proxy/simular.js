@@ -130,8 +130,8 @@ async function main() {
     }
     total.p95 = Math.max(total.p95, p95);
     const col = (v, n) => String(v).padStart(n);
-    const proxy = peloProxy ? `conexões no proxy: ${col(app, 3)} | ` : '';
-    console.log(`${col(t, 3)}s | ${proxy}conexões usadas no banco: ${col(noBanco ?? '-', 3)} de ${max} | req/s atendidos: ${col(ok, 4)} | req/s com erro: ${col(erros, 4)} | tempo de resposta: ${segundos(p95)}`);
+    const onde = peloProxy ? `conexões no proxy: ${col(app, 3)} | no banco` : 'conexões usadas no banco';
+    console.log(`${col(t, 3)}s | ${onde}: ${col(noBanco ?? '-', 3)} de ${max} | req/s atendidos: ${col(ok, 4)} | req/s com erro: ${col(erros, 4)} | resposta: ${segundos(p95)}`);
   }, 1000);
   await Promise.all([...requests, esperar(seg * 1000 + 500)]);
   clearInterval(relogio);

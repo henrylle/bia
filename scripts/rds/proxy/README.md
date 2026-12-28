@@ -52,9 +52,9 @@ Em outra instância, o número muda. No Postgres do compose (`DB_HOST: database`
 
 Cada linha mostra o que aconteceu naquele segundo.
 
-- **Conexões usadas no banco:** quantas estão abertas, do total de `max_connections`. Inclui 1 do próprio teste, que faz a contagem.
+- **Conexões usadas no banco** (ou só **no banco**, pelo proxy)**:** quantas estão abertas, do total de `max_connections`. Inclui 1 do próprio teste, que faz a contagem.
 - **req/s atendidos:** quantos tiveram resposta naquele segundo. Cada request simultâneo repete a consulta sem parar, então 50 ao mesmo tempo, a 0,2 s cada, dão uns 250 req/s.
 - **req/s com erro:** quantos falharam naquele segundo.
-- **Tempo de resposta:** dos requests mais lentos.
+- **Resposta:** tempo dos requests mais lentos.
 - **Conexões no proxy:** quantas a aplicação abriu. Só aparece quando o `DB_HOST` é o do proxy.
 - **Mensagem do banco:** o erro que o banco ou o proxy devolveu.

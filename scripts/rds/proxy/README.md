@@ -6,38 +6,56 @@ Mostra as conexões do banco acabando quando a BIA escala, e a mesma carga passa
 
 ## Antes de rodar
 
-Rode de uma máquina que alcance o banco, como a EC2 `bia-dev`, a partir da pasta da BIA:
+Rode de uma máquina que alcance o banco, como a EC2 `bia-dev`, a partir da pasta da BIA.
+
+1. Copie o script para a raiz do projeto:
 
 ```bash
-npm install
-export DB_HOST=endpoint-do-banco
-export DB_SECRET_NAME='nome-do-secret'
-export DB_PROXY_HOST=endpoint-do-proxy
+cp scripts/rds/proxy/simular.js .
 ```
 
-- Use aspas simples no nome do secret: os criados pelo RDS têm `!`, que o terminal interpreta.
-- Sem secret, informe `DB_USER` e `DB_PWD` no lugar de `DB_SECRET_NAME`.
+2. No `compose.yml`, em `environment` do serviço `server`, troque o `DB_HOST` e informe as outras variáveis:
+
+```yaml
+      DB_HOST: endpoint-do-banco
+      DB_SECRET_NAME: nome-do-secret
+      DB_REGION: us-east-1
+      DB_PROXY_HOST: endpoint-do-proxy
+```
+
+3. Suba a BIA. O build leva o script para dentro do container. Repita sempre que mudar o `compose.yml`:
+
+```bash
+docker compose up -d --build
+```
+
+- Com `DB_SECRET_NAME`, o usuário e a senha vêm do secret. Sem secret, informe `DB_USER` e `DB_PWD`.
 - `DB_PROXY_HOST` só é necessário depois de criar o proxy.
+- Não faça commit do `compose.yml` com os seus endpoints.
 
 ## Rotinas
 
 | Comando | O que mostra |
 |---|---|
-| `./scripts/rds/proxy/simular.sh 20` | banco folgado |
-| `./scripts/rds/proxy/simular.sh 130` | banco no limite |
-| `./scripts/rds/proxy/simular.sh 140` | acabam as conexões |
-| `./scripts/rds/proxy/simular.sh 70 --pool 100` | pool maior quebra antes |
-| `./scripts/rds/proxy/simular.sh 300 --pool 2` | pool menor troca erro por espera |
-| `./scripts/rds/proxy/simular.sh 300 proxy` | mesma carga pelo RDS Proxy |
-| `./scripts/rds/proxy/simular.sh 300 proxy --pinning` | conexões presas a um cliente |
-| `./scripts/rds/proxy/simular.sh 10 proxy --sem-tls` | proxy com TLS obrigatório recusa o cliente |
+| `./simular.js 20` | banco folgado |
+| `./simular.js 130` | banco no limite |
+| `./simular.js 140` | acabam as conexões |
+| `./simular.js 70 --pool 100` | pool maior quebra antes |
+| `./simular.js 300 --pool 2` | pool menor troca erro por espera |
+| `./simular.js 300 proxy` | mesma carga pelo RDS Proxy |
+| `./simular.js 300 proxy --pinning` | conexões presas a um cliente |
+| `./simular.js 10 proxy --sem-tls` | proxy com TLS obrigatório recusa o cliente |
 
 Os pontos de quebra valem para um `db.t4g.micro` com PostgreSQL 17 (`max_connections` 79, 70 para a aplicação).
-Em outra instância, o número muda.
+Em outra instância, o número muda. No Postgres do compose (`DB_HOST: database`), são 100 vagas.
 
 ## Lendo o resultado
 
-- `erro_%`: requests que falharam.
-- `conexoes_no_banco` e `max_connections`: quanto do limite foi usado.
-- `p95_ms`: tempo de resposta dos requests mais lentos.
-- `mensagem`: o erro que o banco ou o proxy devolveu.
+Cada linha mostra o que aconteceu naquele segundo.
+
+- **Conexões usadas no banco:** quantas estão abertas, do total de `max_connections`. Inclui 1 do próprio teste, que faz a contagem.
+- **req/s atendidos:** quantos tiveram resposta naquele segundo. Cada request simultâneo repete a consulta sem parar, então 50 ao mesmo tempo, a 0,2 s cada, dão uns 250 req/s.
+- **req/s com erro:** quantos falharam naquele segundo.
+- **Tempo de resposta:** dos requests mais lentos.
+- **Conexões no proxy:** quantas a aplicação abriu. Só aparece com `proxy`.
+- **Mensagem do banco:** o erro que o banco ou o proxy devolveu.

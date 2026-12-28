@@ -142,7 +142,7 @@ async function main() {
 RESULTADO
   Requests com erro:        ${erro}% (${total.erros} de ${feitos} requests)
   Conexões usadas no banco: ${total.pico ? `${total.pico} de ${max}` : 'não medido'}
-  Tempo de resposta:        ${segundos(total.p95)} (os mais lentos)${[...total.mensagens].map((m) => `\n  Mensagem do banco:        ${m}`).join('')}
+  Tempo de resposta:        ${segundos(total.p95)} (os mais lentos)${[...total.mensagens].map((m) => `\n  Mensagem de erro:         ${m}`).join('')}
 `);
   process.exit(0);
 }

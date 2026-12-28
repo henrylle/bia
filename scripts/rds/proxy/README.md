@@ -57,4 +57,4 @@ Cada linha mostra o que aconteceu naquele segundo.
 - **req/s com erro:** quantos falharam naquele segundo.
 - **Resposta:** tempo dos requests mais lentos.
 - **Conexões no proxy:** quantas a aplicação abriu. Só aparece quando o `DB_HOST` é o do proxy.
-- **Mensagem do banco:** o erro que o banco ou o proxy devolveu.
+- **Mensagem de erro:** pode vir do banco, do proxy ou da própria aplicação, que desiste de conectar depois de 5 segundos.
